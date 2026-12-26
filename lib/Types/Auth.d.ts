@@ -31,6 +31,11 @@ export type LTHashState = {
             valueMac: Uint8Array | Buffer;
         };
     };
+    /**
+     * when (ms) the collection began failing to sync; cleared by the next sync that completes. Kept with the version
+     * like WA Web's finiteFailureStartTime (WAWebSyncdCollectionsStateMachine); set only on a collection already synced
+     */
+    failingSince?: number;
 };
 export type SignalCreds = {
     readonly signedIdentityKey: KeyPair;
@@ -68,6 +73,11 @@ export type AuthenticationCreds = SignalCreds & {
      */
     companionMetaNonce?: string;
     /**
+     * WA Web LOGIN_COUNTER: reset to 0 when pairing, +1 on every successful stream open,
+     * sent as ClientPayload.lc on login (WAWebClientPayload / WAWebStartBackend).
+     */
+    loginCounter?: number;
+    /**
      * Server-issued attributes captured from the post-login `<success>` stanza
      * (account creation time, edge location, props/abprops catalogue versions, and
      * the companion static key). Informational / used for AB-prop version tracking
@@ -92,6 +102,31 @@ export type AuthenticationCreds = SignalCreds & {
      */
     lidMigrationTimestamp?: number;
 };
+/**
+ * The `messageContextInfo.messageSecret` of one message, which its add-ons are sealed with: poll votes, poll edits and
+ * added options, event responses and edits, encrypted reactions and comments, message edits, Meta AI replies
+ * (WA Web WAWebAddonEncryption, WAWebBotMessageSecret). Kept under the `message-secret` key type, id from
+ * `getMessageSecretRecordId` (chat, sender, message id), for polls and events — the targets whose add-ons have no time
+ * limit; other secrets stay in memory only (see `MessageSecretStore`).
+ */
+export type MessageSecretRecord = {
+    /** the 32-byte secret */
+    secret: Uint8Array;
+    /** when the message was sent, in seconds */
+    timestampS?: number;
+    /** when the message expires (disappearing timer, 24 h for a status), in seconds; unset if it does not */
+    expiresAtS?: number;
+};
+/**
+ * The `message-secret` records stored for one chat (id = the chat part of their record ids), so a cleared or deleted
+ * chat can drop its secrets with a key store that cannot list: record id → send time (`t`) and expiry (`x`), seconds
+ */
+export type MessageSecretIndex = {
+    [recordId: string]: {
+        t?: number;
+        x?: number;
+    };
+};
 export type SignalDataTypeMap = {
     'pre-key': KeyPair;
     session: Uint8Array;
@@ -109,6 +144,13 @@ export type SignalDataTypeMap = {
         timestamp?: string;
         senderTimestamp?: number;
     };
+    /**
+     * Secrets of polls and events we sent, received or synced ({@link MessageSecretRecord}), since 2026-12. A custom key
+     * store must take type names it does not know: store and return them like any other type
+     */
+    'message-secret': MessageSecretRecord;
+    /** per-chat list of the `message-secret` records ({@link MessageSecretIndex}), since 2026-12 */
+    'message-secret-index': MessageSecretIndex;
 };
 export type SignalDataSet = {
     [T in keyof SignalDataTypeMap]?: {
@@ -134,6 +176,14 @@ export type SignalKeyStoreWithTransaction = SignalKeyStore & {
      * already-flushed transaction context and are silently dropped.
      */
     exitTransaction<T>(work: () => Promise<T>): Promise<T>;
+    /**
+     * Run `work` holding the session locks `names` (signal addresses), in a transaction of its own that commits before
+     * the locks are released. The locks are taken in sorted order and even inside another transaction, which `work`
+     * leaves: a session write is never held back for a later commit, which could overwrite a newer ratchet step. A
+     * session transaction nested in one is re-entrant. Session and identity-key writes belong in one of these.
+     * addTransactionCapability provides it; a store without it gets `transaction` under the first name instead
+     */
+    sessionTransaction?<T>(names: string[], work: () => Promise<T>): Promise<T>;
 };
 export type TransactionCapabilityOptions = {
     maxCommitRetries: number;

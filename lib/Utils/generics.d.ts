@@ -1,6 +1,7 @@
 import type Long from 'long';
 import { proto } from '../../WAProto/index.js';
 import type { BaileysEventEmitter, BaileysEventMap, ConnectionState, WACallUpdateType, WAMessageKey, WAVersion } from '../Types/index.js';
+import { DisconnectReason } from '../Types/index.js';
 import { type BinaryNode } from '../WABinary/index.js';
 export declare const BufferJSON: {
     replacer: (k: any, value: any) => any;
@@ -9,6 +10,11 @@ export declare const BufferJSON: {
 export declare const getKeyAuthor: (key: WAMessageKey | undefined | null, meId?: string) => string;
 export declare const writeRandomPadMax16: (msg: Uint8Array) => Buffer<ArrayBuffer>;
 export declare const unpadRandomMax16: (e: Uint8Array | Buffer) => Uint8Array<ArrayBuffer>;
+/**
+ * Device string hashed into phash v2: WA Web `Wid.toString({ legacy, formatFull })` is
+ * `user.0:device@server` for every server (agent always 0); whatsmeow ADString agrees.
+ */
+export declare const toPhashDeviceString: (jid: string) => string;
 export declare const generateParticipantHashV2: (participants: string[]) => string;
 export declare const encodeWAMessage: (message: proto.IMessage) => Buffer<ArrayBuffer>;
 export declare const generateRegistrationId: () => number;
@@ -67,20 +73,24 @@ export declare const generateMdTagPrefix: () => string;
  */
 export declare const getStatusFromReceiptType: (type: string | undefined) => proto.WebMessageInfo.Status | undefined;
 /**
- * Parse stream:error node and map to a DisconnectReason.
- * Matches WA Web's WAWebHandleStreamError parser.
+ * Parse a stream:error node into a DisconnectReason, like WA Web WAWebHandleStreamError (:33-60 parse, :83-170 act):
+ * - a `<conflict>` child, wherever it is and before any `code`: type `replaced` → connectionReplaced (another
+ *   client took over: stop, no logout); `device_removed` or any other type → loggedOut
+ * - code 515 → restartRequired; code 516 → loggedOut (WA Web `startLogout`)
+ * - any other code (401, 403, 406, 409, other 5xx) → connectionLost: WA Web closes and reconnects. A real logout or
+ *   ban arrives as a `<failure>`, never as a stream error code, so a code is not a DisconnectReason (401 would read
+ *   as loggedOut, 406 as banned)
+ * - no code (`<ack>`, `<xml-not-well-formed>` or unknown) → connectionLost: close and reconnect (upstream Baileys
+ *   887351d324 maps these the same way)
  *
- * Stream error types:
- * - conflict[@type=replaced] → connectionReplaced (session opened elsewhere)
- * - conflict[@type=device_removed] → loggedOut (device unlinked)
- * - code=515 → restartRequired (re-registration needed)
- * - code=516 → sessionInvalidated (full logout)
- * - ack child → badSession (message-level error surfaced as stream error)
- * - xml-not-well-formed → badSession (we sent a malformed stanza)
+ * connectionLost (408), not badSession (500): many apps treat badSession as "delete the session", and these
+ * credentials are fine. A plain close without a stream error stays connectionClosed (428). The stream error's
+ * `code`, when it has one, is returned as `code`.
  */
 export declare const getErrorCodeFromStreamError: (node: BinaryNode) => {
     reason: string;
-    statusCode: number;
+    statusCode: DisconnectReason;
+    code?: number;
 };
 export declare const getCallStatusFromNode: ({ tag, attrs }: BinaryNode) => WACallUpdateType;
 export declare const getCodeFromWSError: (error: Error) => number;

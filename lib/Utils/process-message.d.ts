@@ -1,16 +1,33 @@
 import { proto } from '../../WAProto/index.js';
 import type { AuthenticationCreds, BaileysEventEmitter, CacheStore, SignalKeyStoreWithTransaction, SignalRepositoryWithLIDStore, SocketConfig, WAMessage, WAMessageKey } from '../Types/index.js';
 import type { ILogger } from './logger.js';
+import { decryptAddonWithFallback } from './message-addon.js';
+import type { MessageSecretStore } from './message-secret-store.js';
+import type { MediaHostsProvider } from './messages-media.js';
+export { decryptAddonWithFallback };
 type ProcessMessageContext = {
     shouldProcessHistoryMsg: boolean;
+    /** emit the statuses of an INITIAL_STATUS_V3 history chunk (SocketConfig.processHistoryStatuses) */
+    processHistoryStatuses?: boolean;
     placeholderResendCache?: CacheStore;
     creds: AuthenticationCreds;
     keyStore: SignalKeyStoreWithTransaction;
     ev: BaileysEventEmitter;
     logger?: ILogger;
     options: RequestInit;
+    /** the hosts history chunks are downloaded from (the socket's media_conn hosts) */
+    mediaHosts?: MediaHostsProvider;
     signalRepository: SignalRepositoryWithLIDStore;
     getMessage: SocketConfig['getMessage'];
+    /** called once a downloaded history chunk has been processed (so its blob can be deleted) */
+    onHistorySyncBlobProcessed?: (notification: proto.Message.IHistorySyncNotification) => void;
+    /**
+     * the labelTimestamp of the last member tag change seen per `group|member` (in memory, per socket): an older
+     * change is ignored, like WA Web WAWebMemberLabelJob does against its stored lastEditTimestamp
+     */
+    memberLabelTimestamps?: Map<string, number>;
+    /** the socket's message secrets: votes, reactions and event responses decrypt from it first; revokes drop from it */
+    messageSecretStore?: MessageSecretStore;
 };
 /** Cleans a received message to further processing */
 export declare const cleanMessage: (message: WAMessage, meId: string, meLid: string) => void;
@@ -65,13 +82,18 @@ type SecretEncMsgContext = {
     /** key of the incoming secret encrypted message */
     msgKey: WAMessageKey;
     logger?: ILogger;
+    /** the secrets the socket kept (tried before getMessage) */
+    messageSecretStore?: MessageSecretStore;
+    /** the edit's timestamp (seconds): a message edit 20 min or more after its original is refused */
+    messageTimestamp?: number;
 };
 /**
- * Decrypt a SecretEncryptedMessage (e.g. a MESSAGE_EDIT / EVENT_EDIT) into the underlying message.
- * Fetches the original (target) message via getMessage to obtain its messageSecret.
- * Returns undefined (and logs) when the type is unsupported or the original secret is unavailable.
+ * Decrypt a SecretEncryptedMessage (MESSAGE_EDIT, EVENT_EDIT, POLL_EDIT, POLL_ADD_OPTION) into the underlying message
+ * (decryptMessageAddon: the original's secret from the socket's store, then getMessage; edits only from the original's
+ * author, a message edit within 20 min of the original when its send time is known).
+ * Returns undefined (and logs) when the type is unsupported, the secret is unavailable or a check fails.
  */
-export declare function decryptSecretEncryptedMessage(secretMsg: proto.Message.ISecretEncryptedMessage, { getMessage, signalRepository, meId, meLid, msgKey, logger }: SecretEncMsgContext): Promise<proto.IMessage | undefined>;
+export declare function decryptSecretEncryptedMessage(secretMsg: proto.Message.ISecretEncryptedMessage, { getMessage, signalRepository, meId, meLid, msgKey, logger, messageSecretStore, messageTimestamp }: SecretEncMsgContext): Promise<proto.IMessage | undefined>;
 /**
  * Rewrite a decrypted MESSAGE_EDIT payload into the plaintext `protocolMessage`
  * MESSAGE_EDIT shape, so it flows through the existing edit path and emits
@@ -79,6 +101,6 @@ export declare function decryptSecretEncryptedMessage(secretMsg: proto.Message.I
  * Non-edit payloads (e.g. EVENT_EDIT) and already-wrapped ones pass through unchanged.
  */
 export declare const rewriteSecretEditToProtocolMessage: (decrypted: proto.IMessage, secretMsg: proto.Message.ISecretEncryptedMessage) => proto.IMessage;
-declare const processMessage: (message: WAMessage, { shouldProcessHistoryMsg, placeholderResendCache, ev, creds, signalRepository, keyStore, logger, options, getMessage }: ProcessMessageContext) => Promise<void>;
+declare const processMessage: (message: WAMessage, { shouldProcessHistoryMsg, processHistoryStatuses, placeholderResendCache, ev, creds, signalRepository, keyStore, logger, options, mediaHosts, getMessage, onHistorySyncBlobProcessed, memberLabelTimestamps, messageSecretStore }: ProcessMessageContext) => Promise<void>;
 export default processMessage;
 //# sourceMappingURL=process-message.d.ts.map

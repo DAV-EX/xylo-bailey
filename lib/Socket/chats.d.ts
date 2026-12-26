@@ -1,8 +1,10 @@
 import { Boom } from '@hapi/boom';
 import { proto } from '../../WAProto/index.js';
-import type { BotListInfo, ChatModification, SocketConfig, WABusinessProfile, WAMediaUpload, WAPatchCreate, WAPresence, WAPrivacyCallValue, WAPrivacyGroupAddValue, WAPrivacyMessagesValue, WAPrivacyOnlineValue, WAPrivacyValue, WAReadReceiptsValue } from '../Types/index.js';
+import type { BlocklistResult, BotListInfo, ChatModification, SocketConfig, WABusinessProfile, WAMediaUpload, WAPatchCreate, WAPresence, WAPrivacyCallValue, WAPrivacyGroupAddValue, WAPrivacyMessagesValue, WAPrivacyOnlineValue, WAPrivacyValue, WAReadReceiptsValue } from '../Types/index.js';
 import type { QuickReplyAction } from '../Types/Bussines.js';
 import type { LabelActionBody } from '../Types/Label.js';
+import { MessageSecretStore } from '../Utils/message-secret-store.js';
+import { type BlocklistIdentity } from '../Utils/username.js';
 import { type BinaryNode } from '../WABinary/index.js';
 import { USyncQuery } from '../WAUSync/index.js';
 export declare const buildProfilePictureQueryContent: (type: "preview" | "image", tcTokenContent?: BinaryNode[]) => BinaryNode[];
@@ -23,7 +25,16 @@ export declare const makeChatsSocket: (config: SocketConfig) => {
         profilePicPrivacyToken: boolean;
         /** AB prop 14303: issue tctokens to LID instead of PN. WA Web default: false. */
         lidTrustedTokenIssueToLid: boolean;
+        /** AB prop 19696: name the poster's PN in peer_participant_pn on LID status read receipts. WA Web default: true. */
+        lidStatusNonSoakedClientSupport: boolean;
+        /**
+         * AB prop 42960 (syncd_no_retry_on_resource_limit_enabled): a 419 on an app-state sync is not retried, the
+         * collection syncs again with the next trigger. WA Web default: false (a 419 is retried like any other error).
+         */
+        syncdNoRetryOnResourceLimit: boolean;
     };
+    messageSecretStore: MessageSecretStore;
+    setHistorySyncBlobProcessedHandler: (handler: (notification: proto.Message.IHistorySyncNotification) => void) => void;
     fetchAccountReachoutTimelock: () => Promise<{
         isActive: boolean;
         timeEnforcementEnds: number;
@@ -53,7 +64,10 @@ export declare const makeChatsSocket: (config: SocketConfig) => {
     sendPresenceUpdate: (type: WAPresence, toJid?: string) => Promise<void>;
     presenceSubscribe: (toJid: string) => Promise<void>;
     profilePictureUrl: (jid: string, type?: "preview" | "image", timeoutMs?: number) => Promise<string | undefined>;
-    fetchBlocklist: () => Promise<(string | undefined)[]>;
+    getBlocklist: ({ dhash }?: {
+        dhash?: string;
+    }) => Promise<BlocklistResult | undefined>;
+    fetchBlocklist: () => Promise<string[]>;
     fetchStatus: (...jids: string[]) => Promise<import("../WAUSync/index.js").USyncQueryResultList[] | undefined>;
     fetchDisappearingDuration: (...jids: string[]) => Promise<import("../WAUSync/index.js").USyncQueryResultList[] | undefined>;
     updateProfilePicture: (jid: string, content: WAMediaUpload, dimensions?: {
@@ -63,7 +77,9 @@ export declare const makeChatsSocket: (config: SocketConfig) => {
     removeProfilePicture: (jid: string) => Promise<void>;
     updateProfileStatus: (status: string | StatusUpdateInput) => Promise<void>;
     updateProfileName: (name: string) => Promise<void>;
-    updateBlockStatus: (jid: string, action: "block" | "unblock") => Promise<void>;
+    updateBlockStatus: (jid: string, action: "block" | "unblock", identity?: BlocklistIdentity, opts?: {
+        dhash?: string;
+    }) => Promise<void>;
     updateDisableLinkPreviewsPrivacy: (isPreviewsDisabled: boolean) => Promise<void>;
     updateCallPrivacy: (value: WAPrivacyCallValue) => Promise<void>;
     updateMessagesPrivacy: (value: WAPrivacyMessagesValue) => Promise<void>;
@@ -96,25 +112,42 @@ export declare const makeChatsSocket: (config: SocketConfig) => {
     ev: any;
     authState: {
         creds: import("../Types/index.js").AuthenticationCreds;
-        keys: import("../Types/index.js").SignalKeyStoreWithTransaction;
+        keys: import("../Types/index.js").SignalKeyStore & {
+            isInTransaction: () => boolean;
+            transaction<T>(exec: () => Promise<T>, key: string): Promise<T>;
+            exitTransaction<T>(work: () => Promise<T>): Promise<T>;
+            sessionTransaction?<T>(names: string[], work: () => Promise<T>): Promise<T>;
+        } & Required<Pick<import("../Types/index.js").SignalKeyStoreWithTransaction, "sessionTransaction">>;
     };
     signalRepository: import("../Types/index.js").SignalRepositoryWithLIDStore;
     logger: import("../Utils/logger.js").ILogger;
     user: import("../Types/index.js").Contact | undefined;
     generateMessageTag: () => string;
     query: (node: BinaryNode, timeoutMs?: number) => Promise<any>;
-    waitForMessage: <T>(msgId: string, timeoutMs?: number | undefined) => Promise<T | undefined>;
+    refreshMediaConn: (forceGet?: boolean) => Promise<import("../Types/index.js").MediaConnInfo>;
+    getMediaDownloadHosts: import("../Utils/index.js").MediaHostsProvider;
+    waitForMessage: <T>(msgId: string, timeoutMs?: number | undefined, signal?: AbortSignal) => Promise<T>;
     waitForSocketOpen: () => Promise<void>;
     sendRawMessage: (data: Uint8Array | Buffer) => Promise<void>;
     sendNode: (frame: BinaryNode) => Promise<void>;
+    offlineBatch: {
+        start(): void;
+        onOfflineStanza(): void;
+        onBacklogProcessed(): void;
+        setBacklogCounter(counter: () => number): void;
+        stop: () => void;
+        isActive: () => boolean;
+    };
     logout: (msg?: string) => Promise<void>;
     end: (error: Error | undefined) => void;
     onUnexpectedError: (err: Error | Boom, msg: string) => void;
     uploadPreKeys: (count?: number, retryCount?: number) => Promise<void>;
+    refillPreKeys: () => Promise<void> | undefined;
     uploadPreKeysToServerIfRequired: () => Promise<void>;
     digestKeyBundle: () => Promise<void>;
     rotateSignedPreKey: () => Promise<void>;
     requestPairingCode: (phoneNumber: string, customPairingCode?: string) => Promise<string>;
+    getPendingPairingCode: () => import("./socket.js").PendingPairingCode | undefined;
     wamBuffer: import("../index.js").BinaryInfo;
     waitForConnectionUpdate: (check: (u: Partial<import("../Types/index.js").ConnectionState>) => Promise<boolean | undefined>, timeoutMs?: number) => Promise<void>;
     sendWAMBuffer: (wamBuffer: Buffer) => Promise<any>;
@@ -122,7 +155,9 @@ export declare const makeChatsSocket: (config: SocketConfig) => {
     onWhatsApp: (...phoneNumber: string[]) => Promise<{
         jid: string;
         exists: boolean;
+        lid?: string;
     }[] | undefined>;
+    resolveUsername: (handle: string, usernameKey?: string) => Promise<import("../WAUSync/index.js").UsernameLookupResult>;
     updateServerTimeOffset: ({ attrs }: BinaryNode) => void;
     getServerTime: () => number;
     getUnifiedSessionId: () => string;

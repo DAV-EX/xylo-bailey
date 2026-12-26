@@ -119,7 +119,10 @@ export type BaileysEventMap = {
         groupId: string;
         participant: string;
         participantAlt?: string;
+        /** the new tag; an empty string when the member removed their tag */
         label: string;
+        /** when the member set the tag (seconds); a change older than the last one emitted is not emitted */
+        labelTimestamp?: number;
         messageTimestamp?: number;
     };
     'blocklist.set': {
@@ -136,7 +139,11 @@ export type BaileysEventMap = {
         association: LabelAssociation;
         type: 'add' | 'remove';
     };
-    /** Newsletter-related events */
+    /**
+     * Newsletter-related events. `aggregate: true` marks the post's totals from a `<live_updates>` notification
+     * (subscribeNewsletterUpdates): `count` replaces what the app had, where a `<reaction>` notification without it
+     * reports one reaction (`count: 1`)
+     */
     'newsletter.reaction': {
         id: string;
         server_id: string;
@@ -145,11 +152,31 @@ export type BaileysEventMap = {
             count?: number;
             removed?: boolean;
         };
+        aggregate?: boolean;
     };
     'newsletter.view': {
         id: string;
         server_id: string;
         count: number;
+        aggregate?: boolean;
+    };
+    /** a post's forward count, from a `<live_updates>` notification (WA Web `<forwards_count>`, whatsmeow 3be55acfe6) */
+    'newsletter.forward': {
+        id: string;
+        server_id: string;
+        count: number;
+        aggregate?: boolean;
+    };
+    /**
+     * a post reached a milestone (WA Web WAWebMexNewsletterMilestoneNotificationHandler, whatsmeow 3be55acfe6):
+     * `type` e.g. MESSAGE_REACTIONS / MESSAGE_FORWARDS, `value` the count reached (absent when the notification has none)
+     */
+    'newsletter.milestone': {
+        id: string;
+        server_id: string;
+        type: string;
+        value?: number;
+        reaction_code?: string;
     };
     'newsletter-participants.update': {
         id: string;

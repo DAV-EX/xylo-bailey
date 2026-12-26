@@ -82,11 +82,18 @@ type DownloadMediaMessageContext = {
     logger: ILogger;
 };
 /**
- * Downloads the given message. Throws an error if it's not a media message
+ * Downloads the given message. Throws an error if it's not a media message.
+ * When the CDN no longer has the file (404, 410, an expired 403; `isMediaReuploadRequired`), `ctx.reuploadRequest`
+ * asks the sender's phone to upload it again and the download is retried once. The HTTP status is checked before a
+ * stream is returned, so this works for `type: 'stream'` too.
+ * Channel (newsletter) media is downloaded as plaintext and never re-uploaded (WA Web
+ * WAWebMediaCryptoEligibilityUtils.isRmrSupportedForMediaType).
+ * The download asks as a user's (`mode=manual`, WA Web WAWebMsgModel.downloadMedia) unless `options.mode` says
+ * otherwise.
  */
-export declare const downloadMediaMessage: <Type extends "buffer" | "stream">(message: WAMessage, type: Type, options: MediaDownloadOptions, ctx?: DownloadMediaMessageContext) => Promise<Type extends "buffer" ? Buffer<ArrayBufferLike> : Transform>;
+export declare const downloadMediaMessage: <Type extends "buffer" | "stream">(message: WAMessage, type: Type, options?: MediaDownloadOptions, ctx?: DownloadMediaMessageContext) => Promise<Type extends "buffer" ? Buffer<ArrayBufferLike> : Transform>;
 /** Checks whether the given message is a media message; if it is returns the inner content */
 export declare const assertMediaContent: (content: proto.IMessage | null | undefined) => proto.Message.IVideoMessage | proto.Message.IImageMessage | proto.Message.IAudioMessage | proto.Message.IDocumentMessage | proto.Message.IStickerMessage;
-export declare const getMediaType: (message: proto.IMessage) => "reaction" | "poll" | "order" | "vcard" | "product" | "" | "image" | "video" | "sticker" | "list" | "audio" | "gif" | "document" | "url" | "ptt" | "contact_array" | "livelocation" | "list_response" | "buttons_response" | "native_flow_response";
+export declare const getMediaType: (message: proto.IMessage) => "reaction" | "collection" | "poll" | "order" | "vcard" | "product" | "" | "image" | "video" | "sticker" | "list" | "audio" | "gif" | "document" | "url" | "ptt" | "contact_array" | "livelocation" | "list_response" | "buttons_response" | "group_history" | "native_flow_response";
 export {};
 //# sourceMappingURL=messages.d.ts.map

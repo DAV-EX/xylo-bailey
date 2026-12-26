@@ -1,11 +1,23 @@
 import type { WAMediaUploadFunction, WAUrlInfo } from '../Types/index.js';
 import type { ILogger } from './logger.js';
+/**
+ * Throws unless `url` is http(s) and every address its host resolves to is public.
+ * Without this a preview could reach services on the local network.
+ * @returns the first resolved address
+ */
+export declare const assertPublicHttpUrl: (url: string) => Promise<string>;
 export type URLGenerationOptions = {
     thumbnailWidth: number;
     fetchOpts: {
-        /** Timeout in ms */
+        /** Timeout in ms, per fetched resource (page, image); default 3000 */
         timeout: number;
+        /** prefix proxy: the fetched URL is appended to it */
         proxyUrl?: string;
+        /** undici dispatcher (for example a ProxyAgent). The address is checked before each request, not when the dispatcher connects. */
+        dispatcher?: RequestInit['dispatcher'];
+        /** refuse thumbnail images larger than this many bytes (default 10 MiB) */
+        maxContentLength?: number;
+        /** sent to the requested origin; only non-credential headers go to other origins */
         headers?: HeadersInit;
     };
     uploadImage?: WAMediaUploadFunction;

@@ -5,6 +5,18 @@ export type GroupParticipant = Contact & {
     isSuperAdmin?: boolean;
     admin?: 'admin' | 'superadmin' | null;
 };
+/**
+ * Who may send the recent message history to new members (WA Web WAWebGroupHistoryShareMode);
+ * `all_member_share_toggle_on` is a server value WA Web reads but never sets
+ */
+export type GroupMemberShareHistoryMode = 'admin_share' | 'all_member_share' | 'all_member_share_toggle_on';
+export type GroupCreateOptions = {
+    /**
+     * `<member_share_group_history_mode>` of the new group: WA Web always sends it, all_member_share by default
+     * (every member may share history), admin_share when the creator turns it off
+     */
+    memberShareGroupHistoryMode?: 'admin_share' | 'all_member_share';
+};
 export type ParticipantAction = 'add' | 'remove' | 'promote' | 'demote' | 'modify';
 export type RequestJoinAction = 'created' | 'revoked' | 'rejected';
 export type RequestJoinMethod = 'invite_link' | 'linked_group_join' | 'non_admin_add' | undefined;
@@ -39,8 +51,12 @@ export interface GroupMetadata {
     announce?: boolean;
     /** is set when the group also allows members to add participants */
     memberAddMode?: boolean;
-    /** Request approval to join the group */
+    /** who may send the recent message history to new members (`<member_share_group_history_mode>`) */
+    memberShareGroupHistoryMode?: GroupMemberShareHistoryMode;
+    /** Request approval to join the group (`<membership_approval_mode><group_join state="on"/>`) */
     joinApprovalMode?: boolean;
+    /** invite info only (groupGetInviteInfo): we already asked to join and the request waits for admin approval */
+    joinRequestPending?: boolean;
     /** is this a community */
     isCommunity?: boolean;
     /** is this the announce of a community */

@@ -1,3 +1,5 @@
+import { proto } from '../../WAProto/index.js';
+import { type DecryptFailure } from '../Signal/signal-errors.js';
 import type { SocketConfig, WAMessage } from '../Types/index.js';
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal.js';
 import { type BinaryNode } from '../WABinary/index.js';
@@ -7,6 +9,10 @@ export declare const MISSING_KEYS_ERROR_TEXT = "Key used already or never filled
 export declare const DECRYPTION_RETRY_CONFIG: {
     maxRetries: number;
     baseDelayMs: number;
+    /**
+     * @deprecated libsignal 6's texts for a missing session, which libsignal 7 never throws: a failed decrypt is classified
+     * by its SignalError.code (classifyDecryptError, Signal/signal-errors)
+     */
     sessionRecordErrors: string[];
 };
 export declare const NACK_REASONS: {
@@ -50,6 +56,20 @@ export declare const SERVER_ERROR_CODES: {
     /** Stanza validation failure (SMAX_INVALID) — likely stale device session */
     readonly SmaxInvalid: "479";
 };
+/**
+ * WA Web WAWebDeviceSentMessageProtoUtils.unwrapDeviceSentMessage (upstream Baileys 793d884770): the message inside a
+ * deviceSentMessage (one our other device sent), with its own messageContextInfo plus, where it has none, the
+ * wrapper's messageSecret, messageAssociation, acp2Setting, botMetadata, messageAddOnDurationInSecs and threadId; the
+ * limitSharingV2 is always the wrapper's. Nothing else of the wrapper is merged. Without it a vote, edit or reply to a
+ * message our phone sent could not be decrypted: the phone may keep the messageSecret on the wrapper. An empty
+ * context is left out (WA Web's is an object with threadId []). undefined when the message is no deviceSentMessage
+ */
+export declare const unwrapDeviceSentMessage: (message: proto.IMessage) => proto.IMessage | undefined;
+/**
+ * zapo c02165a724: a message holding only a sender key distribution (and its messageContextInfo) carries no content
+ * of its own: its sender key is stored, but it is no message to emit
+ */
+export declare const isSenderKeyCarrier: (message: proto.IMessage | null | undefined) => boolean;
 export declare const extractAddressingContext: (stanza: BinaryNode) => {
     addressingMode: string;
     senderAlt: string | undefined;
@@ -68,6 +88,14 @@ export declare const decryptMessageNode: (stanza: BinaryNode, meId: string, meLi
     fullMessage: WAMessage;
     category: string | undefined;
     author: string;
-    decrypt(): Promise<void>;
+    sessionScope: "status" | undefined;
+    /**
+     * resolves `nackReason` when the whole message must be nacked rather than receipted (WA Web parse errors), and
+     * `failure`, the cause of the last decrypt that failed (the one the CIPHERTEXT stub names)
+     */
+    decrypt(): Promise<{
+        nackReason?: number;
+        failure?: DecryptFailure;
+    }>;
 };
 //# sourceMappingURL=decode-wa-message.d.ts.map

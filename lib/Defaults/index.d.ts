@@ -36,9 +36,15 @@ export declare const DEFAULT_CACHE_TTLS: {
     USER_DEVICES: number;
 };
 export declare const DEFAULT_CONNECTION_CONFIG: SocketConfig;
+/** Upload paths of chat media, by the media type it is uploaded as (WA Web WAWebMmsClientFormatHashUrl) */
 export declare const MEDIA_PATH_MAP: {
     [T in MediaType]?: string;
 };
+/**
+ * Upload paths of channel (newsletter) media, which is uploaded unencrypted: WA Web WAWebMmsMediaTypes.msgToMediaType
+ * (a channel video with gifPlayback is newsletter-gif; a channel document is a plain `document` upload) and
+ * WAWebMmsClientFormatHashUrl
+ */
 export declare const NEWSLETTER_MEDIA_PATH_MAP: {
     [T in MediaType]?: string;
 };
@@ -62,8 +68,13 @@ export declare const MEDIA_HKDF_KEY_MAPPING: {
     'payment-bg-image': string;
     ptv: string;
     'biz-cover-photo': string;
+    'group-history': string;
 };
 export type MediaType = keyof typeof MEDIA_HKDF_KEY_MAPPING;
+/**
+ * The content keys prepareWAMessageMedia finds media under (`{ image }`, `{ video }`...). Not MEDIA_PATH_MAP's keys:
+ * `ptt` (an upload type) is also a flag of `{ audio, ptt: true }`
+ */
 export declare const MEDIA_KEYS: MediaType[];
 /** 120s timeout for history sync stall detection, same as WA Web's handleChunkProgress / restartPausedTimer (g = 120) */
 export declare const HISTORY_SYNC_PAUSED_TIMEOUT_MS = 120000;

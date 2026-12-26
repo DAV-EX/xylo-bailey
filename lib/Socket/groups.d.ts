@@ -1,11 +1,32 @@
 import { Boom } from '@hapi/boom';
 import { proto } from '../../WAProto/index.js';
-import type { GroupMetadata, ParticipantAction, SignalRepositoryWithLIDStore, SocketConfig } from '../Types/index.js';
+import type { GroupCreateOptions, GroupMetadata, ParticipantAction, SignalKeyStoreWithTransaction, SignalRepositoryWithLIDStore, SocketConfig } from '../Types/index.js';
 import type { ILogger } from '../Utils/logger.js';
 import { type BinaryNode } from '../WABinary/index.js';
+export type GroupCreateParticipant = {
+    jid: string;
+    phoneNumber?: string;
+    privacyToken?: Uint8Array;
+};
+/**
+ * `<create>` payload as WA Web builds it (WASmaxOutGroupsCreateRequest / WAWebGroupCreateJob;
+ * whatsmeow 8b4a8ba0 + 39b719ba + e277b766 + 0dcf1f50): no dedup `key`, LID participants
+ * carry `phone_number`, explicit ephemeral / approval / member-add defaults. The mixins go first (WASmaxMixins
+ * mergeStanzas, wa-rulings R20): `member_share_group_history_mode` — always sent, all_member_share by default
+ * (WAWebCreateGroupAction), admin_share when off (upstream Baileys 8146c17d6c) — then `member_add_mode`, then the
+ * create children in WA Web's order: participants, `ephemeral`, `membership_approval_mode`, `linked_parent`, ...
+ */
+export declare const buildGroupCreateNode: (subject: string, participants: GroupCreateParticipant[], extraContent?: BinaryNode[], { memberShareGroupHistoryMode }?: GroupCreateOptions) => BinaryNode;
+/** Normalizes participants, looks up the phone number of LID participants and their privacy tokens. */
+export declare const resolveGroupCreateParticipants: (jids: string[], { authState, lidMapping }: {
+    authState: {
+        keys: SignalKeyStoreWithTransaction;
+    };
+    lidMapping: SignalRepositoryWithLIDStore["lidMapping"];
+}) => Promise<GroupCreateParticipant[]>;
 export declare const makeGroupsSocket: (config: SocketConfig) => {
     groupMetadata: (jid: string) => Promise<GroupMetadata>;
-    groupCreate: (subject: string, participants: string[]) => Promise<GroupMetadata>;
+    groupCreate: (subject: string, participants: string[], options?: GroupCreateOptions) => Promise<GroupMetadata>;
     groupLeave: (id: string) => Promise<void>;
     groupUpdateSubject: (jid: string, subject: string) => Promise<void>;
     groupRequestParticipantsList: (jid: string) => Promise<{
@@ -23,7 +44,16 @@ export declare const makeGroupsSocket: (config: SocketConfig) => {
     groupUpdateDescription: (jid: string, description?: string) => Promise<void>;
     groupInviteCode: (jid: string) => Promise<string | undefined>;
     groupRevokeInvite: (jid: string) => Promise<string | undefined>;
+    /**
+     * Joins a group with an invite code (or link). Resolves the group's jid, also when the group needs admin
+     * approval and a join request was filed instead (see `groupJoinViaInvite` for which it was); undefined when a
+     * request had already been sent
+     */
     groupAcceptInvite: (code: string) => Promise<string | undefined>;
+    groupJoinViaInvite: (code: string) => Promise<{
+        jid: string | undefined;
+        pending: boolean;
+    }>;
     /**
      * revoke a v4 invite for someone
      * @param groupJid group jid
@@ -41,6 +71,13 @@ export declare const makeGroupsSocket: (config: SocketConfig) => {
     groupToggleEphemeral: (jid: string, ephemeralExpiration: number) => Promise<void>;
     groupSettingUpdate: (jid: string, setting: "announcement" | "not_announcement" | "locked" | "unlocked") => Promise<void>;
     groupMemberAddMode: (jid: string, mode: "admin_add" | "all_member_add") => Promise<void>;
+    /**
+     * Who may share the recent message history with new members of an existing group (`admin_share` or
+     * `all_member_share`), as WA Web WAWebSetPropertyGroupAction changes it: the MEX mutation
+     * WAWebMexUpdateGroupPropertyJob (upstream Baileys has the same), never a w:g2 IQ. A group in any state other than
+     * ACTIVE is a 405. Members, us included, learn of the change from its MEX notification (a `groups.update`)
+     */
+    groupMemberShareHistoryMode: (jid: string, mode: "admin_share" | "all_member_share") => Promise<void>;
     groupJoinApprovalMode: (jid: string, mode: "on" | "off") => Promise<void>;
     groupFetchAllParticipating: () => Promise<{
         [_: string]: GroupMetadata;
@@ -49,7 +86,11 @@ export declare const makeGroupsSocket: (config: SocketConfig) => {
         privacyTokenOn1to1: boolean;
         profilePicPrivacyToken: boolean;
         lidTrustedTokenIssueToLid: boolean;
+        lidStatusNonSoakedClientSupport: boolean;
+        syncdNoRetryOnResourceLimit: boolean;
     };
+    messageSecretStore: import("../Utils/index.js").MessageSecretStore;
+    setHistorySyncBlobProcessedHandler: (handler: (notification: proto.Message.IHistorySyncNotification) => void) => void;
     fetchAccountReachoutTimelock: () => Promise<{
         isActive: boolean;
         timeEnforcementEnds: number;
@@ -79,7 +120,10 @@ export declare const makeGroupsSocket: (config: SocketConfig) => {
     sendPresenceUpdate: (type: import("../Types/index.js").WAPresence, toJid?: string) => Promise<void>;
     presenceSubscribe: (toJid: string) => Promise<void>;
     profilePictureUrl: (jid: string, type?: "preview" | "image", timeoutMs?: number) => Promise<string | undefined>;
-    fetchBlocklist: () => Promise<(string | undefined)[]>;
+    getBlocklist: ({ dhash }?: {
+        dhash?: string;
+    }) => Promise<import("../Types/index.js").BlocklistResult | undefined>;
+    fetchBlocklist: () => Promise<string[]>;
     fetchStatus: (...jids: string[]) => Promise<import("../index.js").USyncQueryResultList[] | undefined>;
     fetchDisappearingDuration: (...jids: string[]) => Promise<import("../index.js").USyncQueryResultList[] | undefined>;
     updateProfilePicture: (jid: string, content: import("../Types/index.js").WAMediaUpload, dimensions?: {
@@ -89,7 +133,9 @@ export declare const makeGroupsSocket: (config: SocketConfig) => {
     removeProfilePicture: (jid: string) => Promise<void>;
     updateProfileStatus: (status: string | import("./chats.js").StatusUpdateInput) => Promise<void>;
     updateProfileName: (name: string) => Promise<void>;
-    updateBlockStatus: (jid: string, action: "block" | "unblock") => Promise<void>;
+    updateBlockStatus: (jid: string, action: "block" | "unblock", identity?: import("../Utils/index.js").BlocklistIdentity, opts?: {
+        dhash?: string;
+    }) => Promise<void>;
     updateDisableLinkPreviewsPrivacy: (isPreviewsDisabled: boolean) => Promise<void>;
     updateCallPrivacy: (value: import("../Types/index.js").WAPrivacyCallValue) => Promise<void>;
     updateMessagesPrivacy: (value: import("../Types/index.js").WAPrivacyMessagesValue) => Promise<void>;
@@ -122,25 +168,42 @@ export declare const makeGroupsSocket: (config: SocketConfig) => {
     ev: any;
     authState: {
         creds: import("../Types/index.js").AuthenticationCreds;
-        keys: import("../Types/index.js").SignalKeyStoreWithTransaction;
+        keys: import("../Types/index.js").SignalKeyStore & {
+            isInTransaction: () => boolean;
+            transaction<T>(exec: () => Promise<T>, key: string): Promise<T>;
+            exitTransaction<T>(work: () => Promise<T>): Promise<T>;
+            sessionTransaction?<T>(names: string[], work: () => Promise<T>): Promise<T>;
+        } & Required<Pick<SignalKeyStoreWithTransaction, "sessionTransaction">>;
     };
     signalRepository: SignalRepositoryWithLIDStore;
     logger: ILogger;
     user: import("../Types/index.js").Contact | undefined;
     generateMessageTag: () => string;
     query: (node: BinaryNode, timeoutMs?: number) => Promise<any>;
-    waitForMessage: <T>(msgId: string, timeoutMs?: number | undefined) => Promise<T | undefined>;
+    refreshMediaConn: (forceGet?: boolean) => Promise<import("../Types/index.js").MediaConnInfo>;
+    getMediaDownloadHosts: import("../Utils/index.js").MediaHostsProvider;
+    waitForMessage: <T>(msgId: string, timeoutMs?: number | undefined, signal?: AbortSignal) => Promise<T>;
     waitForSocketOpen: () => Promise<void>;
     sendRawMessage: (data: Uint8Array | Buffer) => Promise<void>;
     sendNode: (frame: BinaryNode) => Promise<void>;
+    offlineBatch: {
+        start(): void;
+        onOfflineStanza(): void;
+        onBacklogProcessed(): void;
+        setBacklogCounter(counter: () => number): void;
+        stop: () => void;
+        isActive: () => boolean;
+    };
     logout: (msg?: string) => Promise<void>;
     end: (error: Error | undefined) => void;
     onUnexpectedError: (err: Error | Boom, msg: string) => void;
     uploadPreKeys: (count?: number, retryCount?: number) => Promise<void>;
+    refillPreKeys: () => Promise<void> | undefined;
     uploadPreKeysToServerIfRequired: () => Promise<void>;
     digestKeyBundle: () => Promise<void>;
     rotateSignedPreKey: () => Promise<void>;
     requestPairingCode: (phoneNumber: string, customPairingCode?: string) => Promise<string>;
+    getPendingPairingCode: () => import("./socket.js").PendingPairingCode | undefined;
     wamBuffer: import("../index.js").BinaryInfo;
     waitForConnectionUpdate: (check: (u: Partial<import("../Types/index.js").ConnectionState>) => Promise<boolean | undefined>, timeoutMs?: number) => Promise<void>;
     sendWAMBuffer: (wamBuffer: Buffer) => Promise<any>;
@@ -148,12 +211,19 @@ export declare const makeGroupsSocket: (config: SocketConfig) => {
     onWhatsApp: (...phoneNumber: string[]) => Promise<{
         jid: string;
         exists: boolean;
+        lid?: string;
     }[] | undefined>;
+    resolveUsername: (handle: string, usernameKey?: string) => Promise<import("../index.js").UsernameLookupResult>;
     updateServerTimeOffset: ({ attrs }: BinaryNode) => void;
     getServerTime: () => number;
     getUnifiedSessionId: () => string;
     disposables: (() => void)[];
 };
+/**
+ * WA Web WAWebGroupsQueryApi / WASmaxInGroupsGroupInfoMixin (wa-rulings R20, whatsmeow b00a580926): join approval
+ * is on only when `<membership_approval_mode><group_join state="on"/>`; the node alone (state="off") is not
+ */
+export declare const isGroupJoinApprovalOn: (group: BinaryNode | undefined) => boolean;
 export declare const extractGroupMetadata: (result: BinaryNode, sock?: {
     signalRepository: SignalRepositoryWithLIDStore;
     logger: ILogger;

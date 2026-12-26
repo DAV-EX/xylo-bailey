@@ -9,10 +9,21 @@ type ProcessSenderKeyDistributionMessageOpts = {
     item: proto.Message.ISenderKeyDistributionMessage;
     authorJid: string;
 };
+/**
+ * A 1:1 session kept apart from the default one (WA Web WAWebSessionScope): `status` is the session a sender marks
+ * with `<meta session_scope="status">` on a status, stored at the default address + `_status` (WAWebSignalAddress)
+ */
+export type SessionScope = 'status';
+/** a session scope by its WA Web WAWebSessionScope name: `default` is the 1:1 session */
+export type SessionScopeName = 'default' | SessionScope;
 type DecryptSignalProtoOpts = {
     jid: string;
     type: 'pkmsg' | 'msg';
     ciphertext: Uint8Array;
+    /** `<enc type="pkmsg" state="false">`: decrypt without persisting the resulting session (whatsmeow f376da26) */
+    stateless?: boolean;
+    /** decrypt with this scope's session instead of the default one */
+    scope?: SessionScope;
 };
 type EncryptMessageOpts = {
     jid: string;
@@ -73,7 +84,13 @@ export type SignalRepository = {
         skipped: number;
         total: number;
     }>;
-    deleteSession(jids: string[]): Promise<void>;
+    /**
+     * deletes the sessions of `jids` (and of their PN/LID alternate) in every scope, or only in `scopes` (WA Web
+     * WAWebSignalSessionApi.deleteRemoteSession(wid, scope?))
+     */
+    deleteSession(jids: string[], opts?: {
+        scopes?: SessionScopeName[];
+    }): Promise<void>;
     deleteIdentity(jids: string[]): Promise<void>;
     validateSessions(jids: string[]): Promise<Record<string, {
         exists: boolean;

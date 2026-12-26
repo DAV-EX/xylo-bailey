@@ -4,6 +4,7 @@ import { proto } from '../../WAProto/index.js';
 import type { MediaType } from '../Defaults/index.js';
 import type { BinaryNode } from '../WABinary/index.js';
 import type { GroupMetadata } from './GroupMetadata.js';
+import type { InteractiveMessageOptions, ListOptions, NativeFlowResponseOptions, ReplyButtonsOptions, TemplateOptions } from './Interactive.js';
 import type { CacheStore } from './Socket.js';
 export { proto as WAProto };
 export type MsgBotInfo = {
@@ -35,6 +36,14 @@ export type WAMessageKey = proto.IMessageKey & {
     server_id?: string;
     addressingMode?: string;
     isViewOnce?: boolean;
+    /** set on channel statuses delivered as top-level <status> stanzas (whatsmeow a2381054) */
+    isNewsletterStatus?: boolean;
+    /**
+     * set when the stanza marks a group status: a <status> from a group, or <meta is_group_status="true">.
+     * Add-ons (reactions, comments) on a group status carry it too; a post also wraps its content in
+     * groupStatusMessageV2, which on a <message> may come without this flag
+     */
+    isGroupStatus?: boolean;
 };
 export type WATextMessage = proto.Message.IExtendedTextMessage;
 export type WAContextInfo = proto.IContextInfo;
@@ -58,19 +67,38 @@ export declare enum WAMessageAddressingMode {
 }
 export type MessageWithContextInfo = 'imageMessage' | 'contactMessage' | 'locationMessage' | 'extendedTextMessage' | 'documentMessage' | 'audioMessage' | 'videoMessage' | 'call' | 'contactsArrayMessage' | 'liveLocationMessage' | 'templateMessage' | 'stickerMessage' | 'groupInviteMessage' | 'templateButtonReplyMessage' | 'productMessage' | 'listMessage' | 'orderMessage' | 'listResponseMessage' | 'buttonsMessage' | 'buttonsResponseMessage' | 'interactiveMessage' | 'interactiveResponseMessage' | 'pollCreationMessage' | 'requestPhoneNumberMessage' | 'messageHistoryBundle' | 'eventMessage' | 'newsletterAdminInviteMessage' | 'albumMessage' | 'stickerPackMessage' | 'pollResultSnapshotMessage' | 'messageHistoryNotice';
 export type DownloadableMessage = {
-    mediaKey?: Uint8Array | null;
+    /** raw bytes, or base64 as in a message stored as JSON */
+    mediaKey?: Uint8Array | string | null;
     directPath?: string | null;
     url?: string | null;
+    /** sha256 of the downloaded (encrypted) file; checked when present (WA Web requires it; the MAC is always checked) */
+    fileEncSha256?: Uint8Array | string | null;
+    /** sha256 of the plaintext; checked when present */
+    fileSha256?: Uint8Array | string | null;
 };
 export type MessageReceiptType = 'read' | 'read-self' | 'hist_sync' | 'peer_msg' | 'sender' | 'inactive' | 'played' | undefined;
+/** a `<host>` of the media_conn answer (WA Web WAMediaConnParser) */
+export type MediaConnHost = {
+    hostname: string;
+    maxContentLengthBytes: number;
+    /** `fallback_hostname`: tried on the third download attempt (WA Web WAWebMmsClientSelectHost) */
+    fallbackHostname?: string;
+    /** `type="fallback"`: the host for the last download attempt */
+    isFallback?: boolean;
+    /** `<download_buckets>`: the download buckets this host serves (bucket 0 picks the download host) */
+    downloadBuckets?: number[];
+    /** `<download>`: the media types this host serves downloads of; absent = every type */
+    downloadTypes?: string[];
+    /** `<upload>`: the media types this host takes uploads of; absent = every type */
+    uploadTypes?: string[];
+};
 export type MediaConnInfo = {
     auth: string;
     ttl: number;
-    hosts: {
-        hostname: string;
-        maxContentLengthBytes: number;
-    }[];
+    hosts: MediaConnHost[];
     fetchDate: Date;
+    /** `max_buckets` */
+    maxBuckets?: number;
 };
 export interface WAUrlInfo {
     'canonical-url': string;
@@ -105,6 +133,17 @@ export type PollMessageOptions = {
     name: string;
     selectableCount?: number;
     values: string[];
+    /**
+     * Poll option type, text by default. `'IMAGE'` makes an image poll (sent as `pollCreationMessageV3`, like WA Web):
+     * pass `optionImageHashes`, then send each option's image with `association: { type: 'MEDIA_POLL', parent }` and the
+     * option name as its caption
+     */
+    contentType?: 'TEXT' | 'IMAGE';
+    /**
+     * Required for an image poll: the SHA-256 of each option's image file (the plaintext bytes you then send), in the
+     * order of `values`. WA Web matches an image to its option through these (WAWebPollOptionHashUtils)
+     */
+    optionImageHashes?: Uint8Array[];
     /** 32 byte message secret to encrypt poll selections */
     messageSecret?: Uint8Array;
     toAnnouncementGroup?: boolean;
@@ -126,6 +165,25 @@ export type AlbumMessageOptions = {
     expectedImageCount?: number;
     /** Number of videos expected in the album */
     expectedVideoCount?: number;
+};
+/**
+ * How a message relates to one we sent before, as WA Web sends associations (WAWebAssociationProtoUtils: an HD copy of
+ * an image, an image of a poll option, an album item):
+ * - `'HD'` (`'HD_IMAGE_DUAL_UPLOAD'`): an HD copy of a standard image sent before; it goes out once the server acked
+ * the standard one (WA Web WAWebSendHdImagePair). Not in a broadcast, status or channel, not view-once, not an edit.
+ * Receivers that do not know HD copies skip it.
+ * - `'MEDIA_POLL'`: the image of an image poll's option, with the option name as its caption.
+ * - `'MEDIA_ALBUM'`: an album item, the same as `albumParentKey`.
+ *
+ * Send the child once the parent's `sendMessage` has resolved: the parent is tracked for its ack only just before its
+ * stanza goes out, so a child sent while the parent is still being prepared finds nothing to wait for and may go out
+ * first. No association goes with `groupStatus` (400).
+ */
+export type WAMessageAssociationType = 'HD' | 'HD_IMAGE_DUAL_UPLOAD' | 'MEDIA_POLL' | 'MEDIA_ALBUM';
+export type MessageAssociationOptions = {
+    type: WAMessageAssociationType;
+    /** the message this one belongs to, or its key; send the child after the parent's `sendMessage` resolved */
+    parent: WAMessageKey | WAMessage;
 };
 type SharePhoneNumber = {
     sharePhoneNumber: boolean;
@@ -163,12 +221,58 @@ export type AnyMediaMessageContent = (({
 } & Editable & {
     /** key of the parent albumMessage to associate this media with */
     albumParentKey?: WAMessageKey;
+    /** link this media to a message sent before (only `sendMessage` reads it) */
+    association?: MessageAssociationOptions;
 };
 export type ButtonReplyInfo = {
     displayText: string;
     id: string;
     index: number;
+    /** Index of the carousel card whose button was pressed (template replies only) */
+    carouselCardIndex?: number;
 };
+/**
+ * Text or media with reply buttons, sent as a `buttonsMessage` with `<biz><buttons/>`.
+ * Recipients reply with a `buttonsResponseMessage`. WA Web sends none from a personal account: phones may not show it.
+ *
+ * @example
+ * ```ts
+ * await sock.sendMessage(jid, {
+ * 	replyButtons: {
+ * 		body: 'Continue?',
+ * 		buttons: [
+ * 			{ id: 'yes', text: 'Yes' },
+ * 			{ id: 'no', text: 'No' }
+ * 		]
+ * 	}
+ * })
+ * ```
+ */
+export type ButtonsMessageContent = {
+    replyButtons: ReplyButtonsOptions;
+} & Mentionable & Contextable;
+/**
+ * Text or media with template buttons, sent as a `templateMessage`.
+ * WhatsApp shows templates only when they come from the Business API, so recipients usually
+ * see nothing. Prefer `interactive` for new code.
+ */
+export type TemplateMessageContent = {
+    template: TemplateOptions;
+} & Mentionable & Contextable;
+/**
+ * A single-select list, sent as a `listMessage` with `<biz><list/>`. Recipients reply with a `listResponseMessage`.
+ * WA Web sends none from a personal account: phones may not show it.
+ */
+export type ListMessageContent = {
+    list: ListOptions;
+} & Mentionable & Contextable;
+/**
+ * An `interactiveMessage` with native flow buttons or a carousel, sent with the `<biz>` naming its flow.
+ * WA Web sends none from a personal account: phones may not show it.
+ */
+export type InteractiveMessageContent = {
+    interactive: InteractiveMessageOptions;
+} & Mentionable & Contextable;
 export type GroupInviteInfo = {
     inviteCode: string;
     inviteExpiration: number;
@@ -202,7 +306,10 @@ export type AnyRegularMessageContent = (({
     type: 'template' | 'plain';
 } | {
     groupInvite: GroupInviteInfo;
-} | {
+} | ButtonsMessageContent | TemplateMessageContent | ListMessageContent | InteractiveMessageContent | ({
+    /** Answer a native flow with an `interactiveResponseMessage` */
+    nativeFlowResponse: NativeFlowResponseOptions;
+} & Contextable) | {
     listReply: Omit<proto.Message.IListResponseMessage, 'contextInfo'>;
 } | {
     pin: WAMessageKey;
@@ -234,6 +341,11 @@ type MinimalRelayOptions = {
     messageId?: string;
     /** should we use group metadata cache, or fetch afresh from the server; default assumed to be "true" */
     useCachedGroupMetadata?: boolean;
+    /**
+     * channel (newsletter) posts, edits and deletes only: for the channel's subscribers only (WA Web `isWamoSub`,
+     * `<meta is_wamo_sub="true">`)
+     */
+    newsletterSubscriberOnly?: boolean;
 };
 export type MessageRelayOptions = MinimalRelayOptions & {
     /** only send to a specific participant; used when a message decryption fails for a single user */
@@ -250,7 +362,29 @@ export type MessageRelayOptions = MinimalRelayOptions & {
     useUserDevicesCache?: boolean;
     /** jid list of participants for status@broadcast */
     statusJidList?: string[];
+    /** the status privacy setting a status post names in <meta status_setting>; none unless set */
+    statusSetting?: StatusSetting;
+    /**
+     * a group send marked as a group status: `<meta is_group_status="true">` (WA Web WAWebSendMsgMetaNode), and a
+     * `groupStatusMessageV2` post is typed by its content (the `'meta'` shape of `wrapGroupStatusMessage`, which phones
+     * showed for text, image and video posts in a live test on 2026-12-10). Without it a post goes as CUSTOMIZATIONS §6
+     * describes: no is_group_status meta, typed `text`. A retry resend of a send that named the meta names it again
+     */
+    groupStatus?: boolean;
 };
+/**
+ * How a group-status post is built and sent (see `wrapGroupStatusMessage`; WA Web never posts one): `'meta'`, the
+ * default, upstream Baileys 7.2.0's shape (content flagged, <meta is_group_status="true">, typed by its content), which
+ * phones showed for text, image and video posts in a live test on 2026-12-10; `'legacy'`, the CUSTOMIZATIONS §6 shape
+ * (no <meta is_group_status>, typed text), which current WhatsApp no longer shows. A poll or an event keeps its
+ * polltype / event_type meta in either shape; neither takes an `association`
+ */
+export type GroupStatusShape = 'legacy' | 'meta';
+/**
+ * The status privacy setting of a post, as WA Web names it on the wire (WAWebStatusPublishRequestArgs
+ * .toStatusSettingMetaAttribute): my contacts, only share with (allow list), my contacts except (deny list)
+ */
+export type StatusSetting = 'contacts' | 'allowlist' | 'denylist';
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {
     /** optional, if you want to manually set the timestamp of the message */
     timestamp?: Date;
@@ -262,12 +396,29 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
     mediaUploadTimeoutMs?: number;
     /** jid list of participants for status@broadcast */
     statusJidList?: string[];
+    /** the status privacy setting a status post names in <meta status_setting>; none unless set */
+    statusSetting?: StatusSetting;
     /** backgroundcolor for status */
     backgroundColor?: string;
     /** fonts type for status */
     font?: number;
     /** if it is broadcast */
     broadcast?: boolean;
+    /**
+     * a group status (group jids only; WA Web never posts one): a post is wrapped in `groupStatusMessageV2` (`true` =
+     * `'meta'`, upstream 7.2.0's shape sent with <meta is_group_status> and typed by its content, shown by phones for
+     * text, image and video posts in a live test on 2026-12-10; `'legacy'` = the CUSTOMIZATIONS §6 shape, no longer
+     * shown), and an add-on (reaction, pin, revoke, ...) is sent with <meta is_group_status="true">, as a reaction, pin
+     * or revoke whose target key has `isGroupStatus` already is
+     */
+    groupStatus?: boolean | GroupStatusShape;
+    /**
+     * opt-in and unverified (WA Web has no status-mention send path): the users or groups (at most 5) a status@broadcast
+     * post mentions. The post names them in <meta><mentioned_users>, and each gets a status mention notice
+     * (statusMentionMessage / groupStatusMentionMessage with <meta is_status_mention> / <meta is_group_status_mention>)
+     * after the post; a notice that fails is logged
+     */
+    statusMentions?: string[];
     /** should we use the devices cache, or fetch afresh from the server; default assumed to be "true" */
     useUserDevicesCache?: boolean;
 };
@@ -286,6 +437,8 @@ export type WAMediaUploadFunction = (encFilePath: string, opts: {
     meta_hmac?: string;
     ts?: number;
     fbid?: string | number;
+    /** a channel (newsletter) upload's handle, published as the post's `media_id` */
+    handle?: string;
 }>;
 export type MediaGenerationOptions = {
     logger?: ILogger;

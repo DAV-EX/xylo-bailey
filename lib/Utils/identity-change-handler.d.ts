@@ -1,6 +1,6 @@
-import type { ILogger } from './logger.js';
-import { type BinaryNode } from '../WABinary/index.js';
 import type NodeCache from '@cacheable/node-cache';
+import { type BinaryNode } from '../WABinary/index.js';
+import type { ILogger } from './logger.js';
 export interface IdentityChangeOptions {
     meId?: string;
     meLid?: string;
